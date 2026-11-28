@@ -1,6 +1,7 @@
 'use client';
 
 import Hero from './components/Hero';
+import Work from './components/Work';
 import Process from './components/Process';
 import About from './components/About';
 import Portfolio from './components/Portfolio';
@@ -11,6 +12,7 @@ export default function Home() {
   return (
     <div className="relative overflow-x-clip">
       <Hero />
+      <Work limit={4} showAllLink />
       <Process />
       <About />
       <Portfolio />
