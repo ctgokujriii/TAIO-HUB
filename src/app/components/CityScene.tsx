@@ -11,6 +11,10 @@ type Props = {
   active: number;
   /** focused floor inside the active building, or -1 */
   floor: number;
+  /** building we are inside (building mode), or -1 in city mode */
+  building: number;
+  /** continuous floor position while inside a building: 0 is the ground floor */
+  floorPos: MutableRefObject<number>;
   /** building index, and floor index when a floor was clicked (-1 otherwise) */
   onSelect: (index: number, floor: number) => void;
 };
@@ -41,12 +45,14 @@ const VERT = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionM
 const FRAG = `uniform vec3 uColor; uniform float uBoost; uniform float uSolid; varying vec2 vUv;
 void main(){ float g = mix(0.05, 0.3, pow(vUv.y, 1.6)); g = mix(g, 0.9, uSolid); gl_FragColor = vec4(uColor * g * uBoost, 1.0); }`;
 
-export default function CityScene({ stop, active, floor, onSelect }: Props) {
+export default function CityScene({ stop, active, floor, building, floorPos, onSelect }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const labelRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const activeRef = useRef(active);
   const selectRef = useRef(onSelect);
   const floorRef = useRef(floor);
+  const buildingRef = useRef(building);
+  buildingRef.current = building;
   activeRef.current = active;
   floorRef.current = floor;
   selectRef.current = onSelect;
@@ -398,15 +404,18 @@ export default function CityScene({ stop, active, floor, onSelect }: Props) {
       const fit = Math.max(1, Math.min(2.1, 1.25 / camera.aspect));
       wantT.lerpVectors(a.t, b.t, f);
       let distMul = 1;
-      const ac = activeRef.current;
-      if (ac >= 0 && floorRef.current >= 0) {
-        const k = Math.max(0, 1 - Math.abs(sPos - (ac + 1)) * 4);
-        wantT.y += ((floorRef.current + 0.5) * FLOOR_H - wantT.y) * k;
-        distMul = 1 - 0.45 * k;
+      const bi = buildingRef.current;
+      if (bi >= 0) {
+        // building mode: the building comes to the middle of the view and the camera rides up its floors
+        const bd = districts[bi];
+        wantT.set(bd.x, Math.min(bd.h, floorPos.current * FLOOR_H + 0.5), bd.z);
+        wantDir.copy(stops[bi + 1].dir);
+        distMul = 0;
+      } else {
+        wantDir.lerpVectors(a.dir, b.dir, f).normalize();
       }
-      wantDir.lerpVectors(a.dir, b.dir, f).normalize();
       if (!reduced) wantDir.applyAxisAngle(up, Math.sin(t * 0.25) * 0.07 + pointerX * 0.06);
-      wantDir.multiplyScalar((a.dist + (b.dist - a.dist) * f) * fit * distMul).add(wantT);
+      wantDir.multiplyScalar((distMul === 0 ? 13 : a.dist + (b.dist - a.dist) * f) * fit).add(wantT);
       const damp = reduced || first ? 1 : 0.07;
       first = false;
       curT.lerp(wantT, damp);
