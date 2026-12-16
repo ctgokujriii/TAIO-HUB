@@ -78,6 +78,53 @@ export default function Hero() {
   // tapping a building in the city takes you inside it
   const select = (i: number, f: number) => enter(i, f);
 
+  // sideways scroll and swipe do the same as vertical: step to the next or previous building (city
+  // mode) or floor (building mode)
+  const stepRef = useRef<(dir: number) => void>(() => {});
+  stepRef.current = (dir) => {
+    if (building >= 0) {
+      toFloor(Math.min(districts[building].floors.length - 1, Math.max(0, Math.round(floorPos.current) + dir)));
+    } else {
+      goTo(Math.min(STOPS - 1, Math.max(-1, active + dir)));
+    }
+  };
+  useEffect(() => {
+    let lastWheel = 0;
+    let tx = 0;
+    let ty = 0;
+    const inHero = () => {
+      if (buildingRef.current >= 0) return true;
+      const r = sectionRef.current?.getBoundingClientRect();
+      return !!r && r.top <= window.innerHeight * 0.5 && r.bottom >= window.innerHeight * 0.5;
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaX) < 12 || Math.abs(e.deltaX) < Math.abs(e.deltaY) * 1.2 || !inHero()) return;
+      e.preventDefault();
+      const now = performance.now();
+      // one step per gesture: a trackpad flick keeps sending events while it coasts
+      if (now - lastWheel > 160) stepRef.current(e.deltaX > 0 ? 1 : -1);
+      lastWheel = now;
+    };
+    const onStart = (e: TouchEvent) => {
+      tx = e.touches[0].clientX;
+      ty = e.touches[0].clientY;
+    };
+    const onEnd = (e: TouchEvent) => {
+      const t = e.changedTouches[0];
+      const dx = t.clientX - tx;
+      const dy = t.clientY - ty;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5 && inHero()) stepRef.current(dx < 0 ? 1 : -1);
+    };
+    window.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('touchstart', onStart, { passive: true });
+    window.addEventListener('touchend', onEnd, { passive: true });
+    return () => {
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('touchstart', onStart);
+      window.removeEventListener('touchend', onEnd);
+    };
+  }, []);
+
   const goTo = (i: number) => {
     const el = sectionRef.current;
     if (!el) return;
