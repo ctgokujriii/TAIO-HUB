@@ -2,14 +2,17 @@
 
 import { useEffect, useRef, type MutableRefObject } from 'react';
 import * as THREE from 'three';
-import { districts } from './cityData';
+import { districts, FLOOR_H } from './cityData';
 
 type Props = {
   /** scroll position in stops: 0 is the overview, 1..n is district n */
   stop: MutableRefObject<number>;
   /** focused district, or -1 on the overview */
   active: number;
-  onSelect: (index: number) => void;
+  /** focused floor inside the active building, or -1 */
+  floor: number;
+  /** building index, and floor index when a floor was clicked (-1 otherwise) */
+  onSelect: (index: number, floor: number) => void;
 };
 
 // Small seeded random so the city is the same on every visit.
@@ -38,12 +41,14 @@ const VERT = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionM
 const FRAG = `uniform vec3 uColor; uniform float uBoost; uniform float uSolid; varying vec2 vUv;
 void main(){ float g = mix(0.05, 0.3, pow(vUv.y, 1.6)); g = mix(g, 0.9, uSolid); gl_FragColor = vec4(uColor * g * uBoost, 1.0); }`;
 
-export default function CityScene({ stop, active, onSelect }: Props) {
+export default function CityScene({ stop, active, floor, onSelect }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const labelRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const activeRef = useRef(active);
   const selectRef = useRef(onSelect);
+  const floorRef = useRef(floor);
   activeRef.current = active;
+  floorRef.current = floor;
   selectRef.current = onSelect;
 
   useEffect(() => {
@@ -82,6 +87,7 @@ export default function CityScene({ stop, active, onSelect }: Props) {
     type Tower = { mesh: THREE.Object3D; h: number; delay: number };
     const towers: Tower[] = [];
     const glassMats: THREE.ShaderMaterial[] = [];
+    const floorMats: THREE.ShaderMaterial[][] = [];
     const lineMats: THREE.LineBasicMaterial[] = [];
     const pickTargets: THREE.Mesh[] = [];
     const tops: THREE.Vector3[] = [];
@@ -114,8 +120,7 @@ export default function CityScene({ stop, active, onSelect }: Props) {
       );
       lineMats.push(line);
 
-      const cell = 1.25;
-      const size = d.n * cell + 1.2;
+      const size = 6.4;
 
       // platform slab
       const slab = new THREE.Group();
@@ -132,28 +137,51 @@ export default function CityScene({ stop, active, onSelect }: Props) {
       pool.position.y = 0.2;
       group.add(pool);
 
-      // towers
-      const beacon = Math.floor(rand() * d.n * d.n);
-      for (let i = 0; i < d.n * d.n; i++) {
-        const cx = (i % d.n) - (d.n - 1) / 2;
-        const cz = Math.floor(i / d.n) - (d.n - 1) / 2;
-        const edge = Math.max(Math.abs(cx), Math.abs(cz)) / Math.max(1, (d.n - 1) / 2);
-        const h = i === beacon ? d.h : Math.max(0.6, d.h * (0.25 + rand() * 0.7) * (1 - edge * 0.35));
+      // ambient low-rise around the main tower
+      const nAmb = 10;
+      for (let i = 0; i < nAmb; i++) {
+        const ang = (i / nAmb) * Math.PI * 2 + rand() * 0.3;
+        const rad = 2.3 + rand() * 0.9;
+        const hh = 0.5 + rand() * Math.min(2.6, d.h * 0.4);
         const t = new THREE.Group();
-        t.add(new THREE.Mesh(box, i === beacon ? solid : glass), new THREE.LineSegments(edges, line));
-        t.position.set(cx * cell, 0, cz * cell);
-        t.scale.set(0.82, reduced ? h : 0.001, 0.82);
+        t.add(new THREE.Mesh(box, glass), new THREE.LineSegments(edges, line));
+        t.position.set(Math.cos(ang) * rad, 0, Math.sin(ang) * rad);
+        t.scale.set(0.75, reduced ? hh : 0.001, 0.75);
         group.add(t);
-        towers.push({ mesh: t, h, delay: di * 0.09 + rand() * 0.35 });
+        towers.push({ mesh: t, h: hh, delay: di * 0.09 + rand() * 0.35 });
       }
+
+      // main tower: one box per floor, each floor is one service
+      const fm: THREE.ShaderMaterial[] = [];
+      floorMats.push(fm);
+      d.floors.forEach((_, fi) => {
+        const m = mat(0);
+        fm.push(m);
+        const fl = new THREE.Group();
+        fl.add(new THREE.Mesh(box, m), new THREE.LineSegments(edges, line));
+        fl.position.y = fi * FLOOR_H + 0.03;
+        fl.scale.set(1.9, reduced ? FLOOR_H - 0.06 : 0.001, 1.9);
+        group.add(fl);
+        towers.push({ mesh: fl, h: FLOOR_H - 0.06, delay: di * 0.09 + fi * 0.06 });
+        const fp = new THREE.Mesh(box, pickMat);
+        fp.scale.set(1.9, FLOOR_H, 1.9);
+        fp.position.set(d.x, fi * FLOOR_H, d.z);
+        fp.userData = { index: di, floor: fi };
+        scene.add(fp);
+        pickTargets.push(fp);
+      });
+      const cap = new THREE.Mesh(box, solid);
+      cap.scale.set(1.3, 0.25, 1.3);
+      cap.position.y = d.h + 0.05;
+      group.add(cap);
 
       const pick = new THREE.Mesh(box, pickMat);
       pick.scale.set(size, d.h, size);
       pick.position.set(d.x, 0, d.z);
-      pick.userData.index = di;
+      pick.userData = { index: di, floor: -1 };
       scene.add(pick);
       pickTargets.push(pick);
-      tops.push(new THREE.Vector3(d.x, d.h + 1.2, d.z));
+      tops.push(new THREE.Vector3(d.x, d.h + 1.4, d.z));
     });
 
     // dashed survey rings on the ground
@@ -172,7 +200,7 @@ export default function CityScene({ stop, active, onSelect }: Props) {
     });
 
     // lines of light between districts, each carrying a pulse
-    const links: [number, number][] = [[0, 1], [0, 2], [1, 3], [2, 4], [3, 4], [5, 0], [5, 3], [0, 4]];
+    const links: [number, number][] = [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 0], [0, 4], [2, 6]];
     const arcMat = track(
       new THREE.LineBasicMaterial({ color: 0xffb7d9, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false }),
     );
@@ -233,7 +261,7 @@ export default function CityScene({ stop, active, onSelect }: Props) {
       if (out.length() < 3) out.set(0.7, 0, 0.7);
       out.normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.5);
       out.y = 0.55;
-      stops.push({ t: new THREE.Vector3(d.x, d.h * 0.4, d.z), dir: out.normalize(), dist: 15 + d.n * 2.2 + d.h * 0.8 });
+      stops.push({ t: new THREE.Vector3(d.x, d.h * 0.45, d.z), dir: out.normalize(), dist: 20 + d.h * 1.1 });
     });
     const smooth = (x: number) => {
       const k = Math.min(1, Math.max(0, (x - 0.15) / 0.7));
@@ -272,10 +300,13 @@ export default function CityScene({ stop, active, onSelect }: Props) {
       ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       ray.setFromCamera(ptr, camera);
       const hits = ray.intersectObjects(pickTargets, false);
-      return hits.length ? (hits[0].object.userData.index as number) : -1;
+      if (!hits.length) return null;
+      const u = hits[0].object.userData as { index: number; floor: number };
+      // floors only count once their building is in focus; before that a click selects the building
+      return { index: u.index, floor: u.index === activeRef.current ? u.floor : -1 };
     };
     const onMove = (e: PointerEvent) => {
-      renderer.domElement.style.cursor = hit(e) >= 0 ? 'pointer' : 'default';
+      renderer.domElement.style.cursor = hit(e) ? 'pointer' : 'default';
       const r = renderer.domElement.getBoundingClientRect();
       pointerX = ((e.clientX - r.left) / r.width) * 2 - 1;
     };
@@ -284,8 +315,8 @@ export default function CityScene({ stop, active, onSelect }: Props) {
     };
     const onUp = (e: PointerEvent) => {
       if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
-      const i = hit(e);
-      if (i >= 0) selectRef.current(i);
+      const h = hit(e);
+      if (h) selectRef.current(h.index, h.floor);
     };
     const el = renderer.domElement;
     el.addEventListener('pointermove', onMove);
@@ -323,6 +354,13 @@ export default function CityScene({ stop, active, onSelect }: Props) {
         for (const m of [glassMats[i * 2], glassMats[i * 2 + 1]]) {
           m.uniforms.uBoost.value += (target - m.uniforms.uBoost.value) * 0.08;
         }
+        floorMats[i].forEach((m, fi) => {
+          const picked = on && floorRef.current === fi;
+          const dim = on && floorRef.current >= 0 && !picked;
+          const tb = target * (picked ? 1.5 : dim ? 0.55 : 1);
+          m.uniforms.uBoost.value += (tb - m.uniforms.uBoost.value) * 0.1;
+          m.uniforms.uSolid.value += ((picked ? 0.5 : 0) - m.uniforms.uSolid.value) * 0.1;
+        });
         lineMats[i].opacity += ((focus < 0 ? 0.5 : on ? 0.95 : 0.18) - lineMats[i].opacity) * 0.08;
       });
 
@@ -345,9 +383,16 @@ export default function CityScene({ stop, active, onSelect }: Props) {
       const f = smooth(sPos - Math.min(stops.length - 2, Math.floor(sPos)));
       const fit = Math.max(1, Math.min(2.1, 1.25 / camera.aspect));
       wantT.lerpVectors(a.t, b.t, f);
+      let distMul = 1;
+      const ac = activeRef.current;
+      if (ac >= 0 && floorRef.current >= 0) {
+        const k = Math.max(0, 1 - Math.abs(sPos - (ac + 1)) * 4);
+        wantT.y += ((floorRef.current + 0.5) * FLOOR_H - wantT.y) * k;
+        distMul = 1 - 0.45 * k;
+      }
       wantDir.lerpVectors(a.dir, b.dir, f).normalize();
       if (!reduced) wantDir.applyAxisAngle(up, Math.sin(t * 0.25) * 0.07 + pointerX * 0.06);
-      wantDir.multiplyScalar((a.dist + (b.dist - a.dist) * f) * fit).add(wantT);
+      wantDir.multiplyScalar((a.dist + (b.dist - a.dist) * f) * fit * distMul).add(wantT);
       const damp = reduced || first ? 1 : 0.07;
       first = false;
       curT.lerp(wantT, damp);
@@ -389,7 +434,7 @@ export default function CityScene({ stop, active, onSelect }: Props) {
             labelRefs.current[i] = node;
           }}
           tabIndex={-1}
-          onClick={() => onSelect(i)}
+          onClick={() => onSelect(i, -1)}
           className={`city-label ${i === active ? 'is-active' : ''}`}
           style={{ ['--c' as string]: d.color, opacity: 0 }}
         >

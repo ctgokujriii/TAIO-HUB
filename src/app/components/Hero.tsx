@@ -14,6 +14,10 @@ export default function Hero() {
   const sectionRef = useRef<HTMLElement>(null);
   const stop = useRef(0);
   const [active, setActive] = useState(-1);
+  const [floor, setFloor] = useState(-1);
+
+  // a new building always starts at its overview, not on a floor
+  useEffect(() => setFloor(-1), [active]);
 
   // Scrolling through this tall section moves the camera from the overview to each district.
   useEffect(() => {
@@ -34,6 +38,11 @@ export default function Hero() {
     };
   }, []);
 
+  const select = (i: number, f: number) => {
+    if (f >= 0 && i === active) setFloor((cur) => (cur === f ? -1 : f));
+    else goTo(i);
+  };
+
   const goTo = (i: number) => {
     const el = sectionRef.current;
     if (!el) return;
@@ -44,7 +53,7 @@ export default function Hero() {
   return (
     <section ref={sectionRef} className="relative -mt-20" style={{ height: `${(STOPS + 1) * 100}svh` }}>
       <div className="hero-city sticky top-0 h-[100svh] overflow-hidden">
-        <CityScene stop={stop} active={active} onSelect={goTo} />
+        <CityScene stop={stop} active={active} floor={floor} onSelect={select} />
         <div className="hero-scrim pointer-events-none absolute inset-0" />
 
         <div className="pointer-events-none absolute inset-0 mx-auto max-w-7xl px-6">
@@ -64,7 +73,7 @@ export default function Hero() {
                 <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-1" />
               </Link>
               <button onClick={() => goTo(0)} className="btn-ghost gap-2" tabIndex={active < 0 ? 0 : -1}>
-                Scroll to tour the city
+                Scroll to tour the buildings
                 <ChevronDown className="h-4 w-4" />
               </button>
             </div>
@@ -84,15 +93,37 @@ export default function Hero() {
               <h2 className="mt-3 font-display text-4xl font-semibold tracking-tight text-ink sm:text-6xl">{d.name}</h2>
               <p className="mono-label mt-6">Why it matters</p>
               <p className="mt-2 max-w-lg text-base leading-relaxed text-ink/90 sm:text-lg">{d.why}</p>
-              <p className="mono-label mt-6">What you get</p>
-              <ul className="mt-2 space-y-1.5 text-soft">
-                {d.points.map((pt) => (
-                  <li key={pt} className="flex gap-3">
-                    <span className="mt-[0.6em] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--c)]" />
-                    {pt}
+              <p className="mono-label mt-6">
+                {d.floors.length} floors · click a floor, or click it in the city
+              </p>
+              <ul className="mt-2 grid gap-1 sm:grid-cols-2">
+                {[...d.floors.keys()].reverse().map((fi) => (
+                  <li key={fi}>
+                    <button
+                      onClick={() => active === i && setFloor((cur) => (cur === fi ? -1 : fi))}
+                      tabIndex={active === i ? 0 : -1}
+                      aria-pressed={active === i && floor === fi}
+                      className={`flex w-full items-center gap-3 rounded-md border px-3 py-1.5 text-left text-sm transition-colors ${
+                        active === i && floor === fi
+                          ? 'border-[var(--c)] bg-white/5 text-ink'
+                          : 'border-transparent text-soft hover:border-[var(--c)]/50 hover:text-ink'
+                      }`}
+                    >
+                      <span className="font-mono text-[0.65rem] text-[var(--c)]">{String(fi + 1).padStart(2, '0')}</span>
+                      {d.floors[fi].name}
+                    </button>
                   </li>
                 ))}
               </ul>
+              <p className="mt-4 min-h-[3.5rem] max-w-lg text-sm leading-relaxed text-ink/90" aria-live="polite">
+                {active === i && floor >= 0 ? (
+                  <>
+                    <span className="font-semibold text-[var(--c)]">{d.floors[floor].name}.</span> {d.floors[floor].desc}
+                  </>
+                ) : (
+                  d.desc
+                )}
+              </p>
             </article>
           ))}
         </div>
