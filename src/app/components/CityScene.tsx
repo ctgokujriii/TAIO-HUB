@@ -294,7 +294,6 @@ export default function CityScene({ stop, active, floor, onSelect }: Props) {
     // picking
     const ray = new THREE.Raycaster();
     const ptr = new THREE.Vector2();
-    let down = { x: 0, y: 0 };
     const hit = (e: PointerEvent) => {
       const r = renderer.domElement.getBoundingClientRect();
       ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
@@ -310,18 +309,33 @@ export default function CityScene({ stop, active, floor, onSelect }: Props) {
       const r = renderer.domElement.getBoundingClientRect();
       pointerX = ((e.clientX - r.left) / r.width) * 2 - 1;
     };
-    const onDown = (e: PointerEvent) => {
-      down = { x: e.clientX, y: e.clientY };
-    };
-    const onUp = (e: PointerEvent) => {
-      if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
-      const h = hit(e);
+    // taps: use click (fires reliably on touch, and not after a scroll drag), with a forgiving
+    // fallback that picks the nearest building within a thumb's width when the tap just misses
+    const onClick = (e: MouseEvent) => {
+      const pe = e as unknown as PointerEvent;
+      let h = hit(pe);
+      if (!h) {
+        const r = renderer.domElement.getBoundingClientRect();
+        const reach = coarse ? 44 : 14;
+        let best = reach;
+        districts.forEach((d, i) => {
+          for (const y of [0.15, 0.5, 0.9]) {
+            v.set(d.x, d.h * y, d.z).project(camera);
+            if (v.z >= 1) continue;
+            const dist = Math.hypot(r.left + ((v.x + 1) / 2) * r.width - e.clientX, r.top + ((1 - v.y) / 2) * r.height - e.clientY);
+            if (dist < best) {
+              best = dist;
+              h = { index: i, floor: -1 };
+            }
+          }
+        });
+      }
       if (h) selectRef.current(h.index, h.floor);
     };
     const el = renderer.domElement;
     el.addEventListener('pointermove', onMove);
-    el.addEventListener('pointerdown', onDown);
-    el.addEventListener('pointerup', onUp);
+    el.style.touchAction = 'pan-y';
+    el.addEventListener('click', onClick);
     // loop
     let raf = 0;
     let visible = true;
@@ -417,8 +431,7 @@ export default function CityScene({ stop, active, floor, onSelect }: Props) {
       ro.disconnect();
       io.disconnect();
       el.removeEventListener('pointermove', onMove);
-      el.removeEventListener('pointerdown', onDown);
-      el.removeEventListener('pointerup', onUp);
+      el.removeEventListener('click', onClick);
       disposables.forEach((d) => d.dispose());
       renderer.dispose();
       el.remove();
