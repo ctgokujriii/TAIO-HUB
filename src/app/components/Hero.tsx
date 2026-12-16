@@ -78,22 +78,17 @@ export default function Hero() {
   // tapping a building in the city takes you inside it
   const select = (i: number, f: number) => enter(i, f);
 
-  // sideways scroll and swipe do the same as vertical: step to the next or previous building (city
-  // mode) or floor (building mode)
+  // in the city tour, sideways scroll and swipe do the same as vertical: step to the next or previous building
   const stepRef = useRef<(dir: number) => void>(() => {});
   stepRef.current = (dir) => {
-    if (building >= 0) {
-      toFloor(Math.min(districts[building].floors.length - 1, Math.max(0, Math.round(floorPos.current) + dir)));
-    } else {
-      goTo(Math.min(STOPS - 1, Math.max(-1, active + dir)));
-    }
+    if (building < 0) goTo(Math.min(STOPS - 1, Math.max(-1, active + dir)));
   };
   useEffect(() => {
     let lastWheel = 0;
     let tx = 0;
     let ty = 0;
     const inHero = () => {
-      if (buildingRef.current >= 0) return true;
+      if (buildingRef.current >= 0) return false; // inside a building only vertical scroll moves between floors
       const r = sectionRef.current?.getBoundingClientRect();
       return !!r && r.top <= window.innerHeight * 0.5 && r.bottom >= window.innerHeight * 0.5;
     };
